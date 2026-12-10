@@ -29,6 +29,7 @@ Puedes leer los términos completos en el siguiente enlace:
 
 - Recepción RF
 - RF Auxiliar
+- Emisión RF
 ---
 
 # 🧮 Recepción RF
@@ -320,3 +321,63 @@ switch(FlancoMantenido()){
         break;
 }
 ```
+
+---
+
+# 📤 Emisión RF
+
+## ❓ ¿Qué hace esta librería?
+`rf_tx.c` emite tramas de 24 bits en el formato de los encoders PT2240B, PT2260, PT2262 y PT2264 (ver **Formato de la trama de datos**): 24 bits de 4 ut y un SYNC de 32 ut, 128 ut por trama.
+
+Hay que declarar el pin de salida como `#bit RF_TX` antes de incluir la librería.
+
+## 🔧 Función recomendada
+
+```c
+int1 RF_TX_Send(rfRemote Data, int32 FrameUs, int8 Reps);
+```
+
+- Emite un SYNC inicial, para que el receptor se enganche desde la primera trama, y después `Reps` tramas de 24 bits + SYNC.
+- `FrameUs` es la duración de una trama completa en microsegundos. Admite cualquier valor entre `RF_TX_FRAME_US_MIN` (2560, unidad de 20 µs) y `RF_TX_FRAME_US_MAX` (270000).
+- Devuelve `TRUE` si ha emitido y `FALSE` si `FrameUs` está fuera de rango o `Reps` es 0. En ese caso no emite nada.
+- Las interrupciones alargan los pulsos: desactívalas antes de llamarla.
+
+```c
+disable_interrupts(GLOBAL);
+RF_TX_Send(Mando, 32000, 10);	//trama de 32 ms, 10 repeticiones
+enable_interrupts(GLOBAL);
+```
+
+### ⏱️ Precisión
+Cada duración se calcula a partir de `FrameUs`, redondeando al µs más cercano y restando `RF_TX_OVERHEAD_US`, el coste fijo de cada retardo.
+
+Medido con analizador lógico en un PIC12F1840 a 32 MHz, de 16 a 100 ms: todas las tramas salen entre un 0,2 % y un 0,4 % más cortas de lo pedido. Lo que queda es sobre todo la tolerancia del oscilador interno.
+
+`RF_TX_OVERHEAD_US` se calcula a partir de `RF_TX_OVERHEAD_CYCLES` (46 ciclos de instrucción) y del reloj del proyecto. Solo está medido a 32 MHz. Con otro reloj o micro conviene medirlo y, si hace falta, definirlo antes de incluir la librería:
+```c
+#define RF_TX_OVERHEAD_US 6
+```
+
+## ⚠️ Funciones obsoletas y migración
+`Send_TX()`, `TX_16mS()`, `TX_32mS()`, `TX_48mS()`, `TX_64mS()` y `Sync_16mS()`…`Sync_64mS()` están obsoletas. En esta versión siguen funcionando igual, pero al compilar muestran un aviso. Se eliminarán en la próxima versión.
+
+| Antes | Ahora |
+| --- | --- |
+| `Sync_16mS(); TX_16mS(Mando, n);` | `RF_TX_Send(Mando, 16000, n);` |
+| `Sync_32mS(); TX_32mS(Mando, n);` | `RF_TX_Send(Mando, 32000, n);` |
+| `Sync_48mS(); TX_48mS(Mando, n);` | `RF_TX_Send(Mando, 48000, n);` |
+| `Sync_64mS(); TX_64mS(Mando, n);` | `RF_TX_Send(Mando, 64000, n);` |
+| `TX_32mS(Mando, n);` (sin SYNC inicial) | `RF_TX_Send(Mando, 32000, n);` |
+| `Send_TX(Mando);` | `RF_TX_Send(Mando, 49000, 4);` |
+
+Diferencias a tener en cuenta:
+- `RF_TX_Send()` ya incluye el SYNC inicial: no hay que llamar a `Sync_xxmS()`.
+- Las funciones antiguas emiten tramas un ~2 % más cortas que su nombre (`TX_32mS` mide 31,4 ms, `TX_64mS` 62,8 ms). `RF_TX_Send()` da la duración pedida. Si un receptor estuviera ajustado justo al límite, comprobarlo.
+- `Send_TX()` emitía 4 tramas de ~49 ms sin SYNC inicial.
+
+Cuando un proyecto ya no use las funciones antiguas, definir `RF_TX_NO_LEGACY` antes de incluir la librería:
+```c
+#define RF_TX_NO_LEGACY
+#include "rf_library/rf_tx.c"
+```
+Desaparece el aviso y, si queda alguna llamada antigua, el compilador da error (`Undefined identifier`) en esa línea.

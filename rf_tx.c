@@ -42,6 +42,121 @@
 //				f = 01
 //
 //------------------------------------------------------------------------------
+//
+// FUNCION RECOMENDADA
+//
+//	int1 RF_TX_Send(rfRemote Data, int32 FrameUs, int8 Reps)
+//
+//		Emite un SYNC inicial (para que el receptor se enganche desde la
+//		primera trama) y despues Reps tramas de 24 bits + SYNC.
+//		FrameUs es la duracion de una trama completa en microsegundos
+//		(128 unidades: 24 bits x 4 + SYNC de 32). Admite cualquier valor
+//		entre RF_TX_FRAME_US_MIN y RF_TX_FRAME_US_MAX.
+//		Devuelve TRUE si ha emitido y FALSE si FrameUs esta fuera de rango o
+//		Reps es 0 (en ese caso no emite nada).
+//
+//		Ejemplo: RF_TX_Send(Mando, 32000, 10);	//trama de 32 ms, 10 veces
+//
+//		Las duraciones se calculan a partir de FrameUs redondeando al us mas
+//		cercano y restando RF_TX_OVERHEAD_US (coste fijo de cada retardo).
+//		Las interrupciones alargan los pulsos: desactivalas antes de llamarla.
+//
+// MIGRACION DESDE LAS FUNCIONES ANTIGUAS (obsoletas)
+//
+//		Sync_16mS(); TX_16mS(Mando, n);	->	RF_TX_Send(Mando, 16000, n);
+//		Sync_32mS(); TX_32mS(Mando, n);	->	RF_TX_Send(Mando, 32000, n);
+//		Sync_48mS(); TX_48mS(Mando, n);	->	RF_TX_Send(Mando, 48000, n);
+//		Sync_64mS(); TX_64mS(Mando, n);	->	RF_TX_Send(Mando, 64000, n);
+//		Send_TX(Mando);					->	RF_TX_Send(Mando, 49000, 4);
+//
+//		Diferencias a tener en cuenta:
+//		- RF_TX_Send() ya incluye el SYNC inicial: no llamar a Sync_xxmS().
+//		- Las funciones antiguas emiten tramas ~2% mas cortas que su nombre
+//		  (TX_32mS mide 31.4 ms); RF_TX_Send() da la duracion pedida.
+//		- Send_TX() emitia tramas de ~49 ms sin SYNC inicial.
+//
+//		Las funciones antiguas siguen disponibles en esta version pero
+//		generan un aviso al compilar. Cuando el proyecto ya no las use,
+//		definir RF_TX_NO_LEGACY antes de incluir rf_tx.c: desaparece el aviso
+//		y, si queda alguna llamada antigua, el compilador lo indicara.
+//		En la proxima version se eliminaran.
+//
+//------------------------------------------------------------------------------
+
+/* ----------------------------- RF_TX_Send() ------------------------------- */
+
+//Rango de FrameUs admitido.
+//Minimo: unidad de 20 us. Maximo: el SYNC (31 unidades) cabe en delay_us(int16).
+#ifndef RF_TX_FRAME_US_MIN
+#define RF_TX_FRAME_US_MIN	2560
+#endif
+#define RF_TX_FRAME_US_MAX	270000
+
+//Coste fijo de cada retardo (cambio de pin, bucle y llamada a delay_us()).
+//Medido con analizador logico: 5.7 us a 32 MHz en un PIC12F1840, unos
+//46 ciclos de instruccion. Se convierte a us segun el reloj del proyecto.
+//Solo esta verificado a 32 MHz: con otro reloj o micro conviene medirlo y,
+//si hace falta, definir RF_TX_OVERHEAD_US antes de incluir rf_tx.c.
+#ifndef RF_TX_OVERHEAD_CYCLES
+#define RF_TX_OVERHEAD_CYCLES	46
+#endif
+#ifndef RF_TX_OVERHEAD_US
+#define RF_TX_OVERHEAD_US	(((RF_TX_OVERHEAD_CYCLES * 4) + ((getenv("CLOCK") / 1000000) / 2)) / (getenv("CLOCK") / 1000000))
+#endif
+
+//Duracion programada para Units unidades de una trama de FrameUs (128 unidades)
+int16 RF_TX_Delay(int32 Units, int32 FrameUs){
+	return((int16)((((Units * FrameUs) + 64) / 128) - RF_TX_OVERHEAD_US));
+}
+
+int1 RF_TX_Send(rfRemote Data, int32 FrameUs, int8 Reps){
+int16 ShortUs, LongUs, SyncLowUs;
+int8 x, y;
+
+	if((FrameUs < RF_TX_FRAME_US_MIN) || (FrameUs > RF_TX_FRAME_US_MAX) || (Reps == 0)){
+		return(FALSE);
+	}
+
+	if(((FrameUs + 64) / 128) <= RF_TX_OVERHEAD_US){	//unidad demasiado corta para este reloj
+		return(FALSE);
+	}
+
+	ShortUs = RF_TX_Delay(1, FrameUs);
+	LongUs = RF_TX_Delay(3, FrameUs);
+	SyncLowUs = RF_TX_Delay(31, FrameUs);
+
+	RF_TX = 1;						//SYNC inicial
+	delay_us(ShortUs);
+	RF_TX = 0;
+	delay_us(SyncLowUs);
+
+	for(x = 0; x < Reps; x++){
+		for(y = 0; y < 24; y++){
+			RF_TX = 1;
+			if(Data.Bits[y] == 0){	//CERO: high corto, low largo
+				delay_us(ShortUs);
+				RF_TX = 0;
+				delay_us(LongUs);
+			}
+			else{					//UNO: high largo, low corto
+				delay_us(LongUs);
+				RF_TX = 0;
+				delay_us(ShortUs);
+			}
+		}
+		RF_TX = 1;					//SYNC: high corto, low muy largo
+		delay_us(ShortUs);
+		RF_TX = 0;
+		delay_us(SyncLowUs);
+	}
+
+	return(TRUE);
+}
+
+/* ------------------------ FUNCIONES OBSOLETAS ------------------------------ */
+//Se mantienen sin cambios por compatibilidad. Usar RF_TX_Send().
+#ifndef RF_TX_NO_LEGACY
+#warning rf_tx.c: Send_TX(), TX_16/32/48/64mS() y Sync_xxmS() estan obsoletas y se eliminaran en la proxima version. Migra a RF_TX_Send() (instrucciones al inicio de rf_tx.c) y define RF_TX_NO_LEGACY para quitar este aviso.
 
 //Constantes
 /*#define PT2262	1	//factor de multiplicacion de ALFA
@@ -451,3 +566,4 @@ int x, y;
 		Sync_64mS();
 	}
 }
+#endif	//RF_TX_NO_LEGACY
