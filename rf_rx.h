@@ -56,13 +56,28 @@
 /*
  * RF_TICKS_TO_US(x): Convierte ticks de timer a microsegundos reales.
  * - En frecuencias de 24 y 48 MHz, el timer incrementa cada 0.666us.
- * - Esta macro convierte automáticamente los ticks a us con un factor de 3/2.
+ * - Esta macro convierte automáticamente los ticks a us con un factor de 2/3
+ *   (1 tick = 2/3 us; hasta diciembre de 2026 multiplicaba por 3/2 y todos los
+ *   tiempos salian 2,25 veces mas largos).
  * - En el resto de frecuencias (4, 8, 16, 32 MHz), un tick equivale a 1us.
  * Todas las variables y comparaciones de tiempo están en microsegundos reales.
  */
 #if getenv("CLOCK") == 24000000 || getenv("CLOCK") == 48000000
-    // Convert ticks (0.666us) to real uS: t_us = t_ticks * 3 / 2
-    #define RF_TICKS_TO_US(x)    (((x) * 3) / 2)
+    // Convert ticks (0.666us) to real uS: t_us = t_ticks * 2 / 3 = t - t / 3.
+    // t / 3 con desplazamientos y sumas (Hacker's Delight, divu3): exacto y sin
+    // la division de 32 bits por software (~70 us en un PIC16), que se ejecuta en
+    // cada vuelta de DataReady() y hacia perder flancos con tramas cortas.
+    int32 RfTicksDiv3(int32 n){
+        int32 q;
+        int8 r;
+        q = (n >> 2) + (n >> 4);
+        q = q + (q >> 4);
+        q = q + (q >> 8);
+        q = q + (q >> 16);
+        r = n - (q + q + q);			//resto, de 0 a 5
+        return(q + (((int16)r * 11) >> 5));
+    }
+    #define RF_TICKS_TO_US(x)    ((x) - RfTicksDiv3(x))
 #else
     #define RF_TICKS_TO_US(x)    (x)
 #endif
