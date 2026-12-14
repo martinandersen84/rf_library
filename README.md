@@ -8,7 +8,9 @@ Para 24MHz y 48MHz se utilizan prescalers especiales:
 - 24MHz: DIV_4 -> 1.5MHz (0.666μs por tick)
 - 48MHz: DIV_8 -> 1.5MHz (0.666μs por tick)
 
-La librería convierte automáticamente todos los valores de tiempo a microsegundos reales usando la macro `RF_TICKS_TO_US()`, por lo que todas las mediciones y comparaciones de tiempo se hacen SIEMPRE en microsegundos, independientemente de la frecuencia del reloj.# 📡 Biblioteca RF
+Por defecto, la librería convierte cada pulso a microsegundos reales con la macro `RF_TICKS_TO_US()`, así que todas las mediciones y comparaciones de tiempo se hacen en microsegundos, independientemente de la frecuencia del reloj. A 24 y 48 MHz se puede elegir un modo más barato en ROM que mide en ticks: ver **Modo de tiempos a 24 y 48 MHz**.
+
+# 📡 Biblioteca RF
 
 ## 👤 Autor
 Martin Andersen
@@ -41,6 +43,7 @@ Puedes leer los términos completos en el siguiente enlace:
   - Formato de la trama de datos
 - Configuración de la Librería
   - Selección del Temporizador
+  - Modo de tiempos a 24 y 48 MHz
   - Antirebote de Señal
   - Versión del Algoritmo de Decodificación
 - Variables
@@ -94,6 +97,28 @@ Este valor es importante ya que la libreria desecha pulsos de menos de RF_MIN_PU
   #define RF_RX_TIMER0
   ```
 
+### ⏲️ Modo de tiempos a 24 y 48 MHz
+A 24 y 48 MHz el timer cuenta ticks de 2/3 µs. Hay dos modos (en el resto de frecuencias, 1 tick = 1 µs y los dos son iguales):
+
+| | Exacto (por defecto) | Barato (`RF_RX_TICKS`) |
+| --- | --- | --- |
+| Mide y acumula en | µs: convierte cada pulso con `RfTicksDiv3()` | ticks, sin convertir |
+| Umbrales (`RF_MIN_PULSE`, `RF_MANTENIDO_TIME_OUT`) | en µs | pasados a ticks al compilar |
+| `GetRFTime()` | µs | µs (convierte al leer) |
+| Variables de duración (`HighPulseDuration`, `TotalPulseDuration`, `LastFrameDuration`, `TotalFrameDuration`, `TimeSinceLastValidFrame`) | µs | ticks |
+| ROM en el MuRF (PIC16F1455, `murf_cmd_bl`) | 6706 palabras | 6471 palabras (235 menos) |
+
+Para usar el modo barato, definir `RF_RX_TICKS` antes de incluir la librería:
+```c
+#define RF_RX_TICKS
+#include "rf_library/rf_rx.c"
+```
+
+- Los dos modos reciben igual. Los decodificadores comparan proporciones entre la parte alta y el pulso entero, que no dependen de la unidad, y los umbrales absolutos (el pulso mínimo, que sale de `RF_TRAMA_MINIMA`, y el tiempo de `RFmantenido`) se pasan a ticks al compilar (×3/2): como mucho cambian en 1 tick (con `RF_TRAMA_MINIMA` por defecto, el pulso mínimo da exactamente lo mismo). El tiempo de `RFmantenido` es incluso algo más preciso en el barato, porque no redondea cada pulso al sumarlo.
+- El exacto conviene si al proyecto le sobra ROM o usa mucho las variables de duración en µs. El barato, si va justo de ROM, como el MuRF.
+- `GetRFTime()` devuelve µs en los dos modos. En el barato convierte al leer, con `RfTicksDiv3()`; CCS no compila las funciones a las que no se llama, así que esa conversión solo ocupa ROM si el proyecto usa `GetRFTime()` (y entonces el barato ocupa casi lo mismo que el exacto: en el MuRF, 6707 palabras).
+- Si el proyecto lee directamente las variables de duración, en el modo barato están en ticks. `RF_UNITS_TO_US(x)` las pasa a µs en los dos modos (en el exacto no hace nada), y `RF_US_TO_UNITS(us)` pasa una constante propia en µs a la unidad de la librería al compilar, para compararla sin convertir nada.
+
 ### ⏱️ Antirebote de Señal
 ```diff
 - ATENCIÓN! Es la funcion `AnalizarRF()` cuando detecta una coincidencia la que establece `RFmantenido = true`. Si no se usa la librería `rf_rx_aux.c`, la variable `RFmantenido` no se activa automáticamente. Si se quiere usar se debe activarse manualmente cuando se reciba una señal válida.
@@ -136,7 +161,7 @@ Si preferimos una respuesta más fiable pero menos ágil, podemos establecer est
 
 ### 📡 Estado y Datos
 - `DataReady()`: Devuelve `TRUE` cuando se ha recibido una trama completa.
-- `GetRFTime()`: Devuelve el tiempo (`int32`) en milisegundos de la última trama completa.
+- `GetRFTime()`: Devuelve el tiempo (`int32`) en microsegundos de la última trama completa (también con `RF_RX_TICKS`).
 
 ---
 

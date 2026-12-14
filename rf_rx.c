@@ -33,9 +33,10 @@ void RF_timer_isr(void){
  * cada 1us en la mayoría de frecuencias (4, 8, 16, 32 MHz).
  * Para 24MHz y 48MHz, el timer incrementa cada 0.666us usando prescaler de 4 o 8.
  * 
- * La librería convierte internamente los valores de ticks a microsegundos reales 
- * usando la macro RF_TICKS_TO_US(), por lo que todas las mediciones y comparaciones 
- * de tiempo se hacen SIEMPRE en microsegundos.
+ * Por defecto la librería convierte internamente los valores de ticks a microsegundos
+ * reales con la macro RF_TICKS_TO_US(), por lo que todas las mediciones y comparaciones
+ * de tiempo se hacen en microsegundos. Con RF_RX_TICKS (24 y 48 MHz) se mide en ticks
+ * y son los umbrales los que se pasan a ticks al compilar (ver rf_rx.h).
  */
 void EncenderRF(void){
 #ifdef RF_RX_TIMER0
@@ -111,7 +112,7 @@ void ApagarRF(void){
  */
 short DataFrameComplete(void){
 	//comprobamos si el pulso es suficientemente largo y asi evitar analizar "ruido"
-	if(TotalPulseDuration > RF_MIN_PULSE){
+	if(TotalPulseDuration > RF_MIN_PULSE_UNITS){
 		Duty = ((int32)HighPulseDuration * 100) / TotalPulseDuration;
 		
 		/* PULSO SYNC */
@@ -173,7 +174,7 @@ int16 syncMin = TotalPulseDuration >> 6;	//duty tiene que ser mayor que el tiemp
 int16 syncMax = TotalPulseDuration >> 4;	//duty tiene que ser menor que el tiempo total / 16
 int16 dutyLowMax = TotalPulseDuration >> 1;	//duty tiene que ser menor que el tiempo total / 2
 		
-	if(TotalPulseDuration > RF_MIN_PULSE){		//check if pulse is long enough, to avoid noise
+	if(TotalPulseDuration > RF_MIN_PULSE_UNITS){		//check if pulse is long enough, to avoid noise
 		
 		/* PULSO SYNC */
 		if((HighPulseDuration > syncMin) && (HighPulseDuration < syncMax)){
@@ -222,7 +223,7 @@ int16 syncMin = TotalPulseDuration >> 6;	//duty tiene que ser mayor que el tiemp
 int16 syncMax = TotalPulseDuration >> 4;	//duty tiene que ser menor que el tiempo total / 16 (<6.25%)
 int16 dutyLowMax = TotalPulseDuration >> 1;	//duty tiene que ser menor que el tiempo total / 2 (>50%)
 	
-	if(TotalPulseDuration < RF_MIN_PULSE){		//check if pulse is long enough, to avoid noise
+	if(TotalPulseDuration < RF_MIN_PULSE_UNITS){		//check if pulse is long enough, to avoid noise
 		//noise
 		LimpiarRF();
 		return(FALSE);
@@ -310,7 +311,7 @@ int32 time = 0;		//variable temporal para almacenar tiempos
 		ticks = TmrVal;										//obtenemos duracion del ultimo pulso
 #endif
 
-		time = RF_TICKS_TO_US(ticks);	//convertimos a uS si es necesario
+		time = RF_TICKS_TO_UNITS(ticks);	//convertimos a uS si es necesario (no con RF_RX_TICKS)
 		
 		//hubo flanco ascendente __↑̅̅|__
 		if(INTEDG == FALLING){
@@ -327,13 +328,15 @@ int32 time = 0;		//variable temporal para almacenar tiempos
 		}
 	}
 	//si no hubo pulso cuenta el tiempo desde la ultima trama para RFmantenido
+	//Cycles y no CountedCycles, que se congela en el ultimo flanco: en silencio hay
+	//que seguir contando las vueltas del timer desde el ultimo flanco ascendente
 	else{
-		ticks = (CountedCycles * TIMER_MAX_VAL) + GET_TIMER_VAL;
-		time = TimeSinceLastValidFrame + RF_TICKS_TO_US(ticks);
+		ticks = ((int32)Cycles * TIMER_MAX_VAL) + GET_TIMER_VAL;
+		time = TimeSinceLastValidFrame + RF_TICKS_TO_UNITS(ticks);
 	}
 	
 	//si el tiempo es mayor al establecido para RFmantenido, entonces lo apaga
-	if(time > RF_MANTENIDO_TIME_OUT_US){
+	if(time > RF_MANTENIDO_TIME_OUT_UNITS){
 		RestartRFmantenido();
 		RFmantenido = FALSE;
 	}
@@ -357,12 +360,13 @@ short DataReady(void){
 
 /*
  * Devuelve el tiempo que ha durado la ultima trama RF
- * Devuelve el valor en microsegundos (us)
+ * Devuelve el valor en microsegundos (us), tambien con RF_RX_TICKS (entonces
+ * convierte al leer, y solo en ese caso usa RfTicksDiv3())
  *
  * Usa 10 de ROM
  */
 int32 GetRFTime(void){
-	return(LastFrameDuration);
+	return(RF_UNITS_TO_US(LastFrameDuration));
 }
 
 /*
