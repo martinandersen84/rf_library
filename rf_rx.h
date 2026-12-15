@@ -61,21 +61,25 @@
  * sigue no cambia nada.
  *
  * Hay dos modos:
- * - Exacto (por defecto): cada pulso se pasa a us al medirlo, con RfTicksDiv3().
- *   Todas las variables de duracion estan en us.
- * - Barato: definir RF_RX_TICKS antes de incluir rf_rx.c. La libreria mide y
- *   acumula en ticks y los umbrales (RF_MIN_PULSE y RF_MANTENIDO_TIME_OUT) se
- *   pasan a ticks al compilar: no hay ninguna conversion en tiempo de ejecucion
- *   y se ahorra RfTicksDiv3() y su llamada (235 palabras de ROM en el MuRF, un
- *   PIC16F1455). Las comparaciones dan lo mismo que en el modo exacto (como mucho,
- *   1 tick de diferencia).
+ * - Ticks (por defecto desde diciembre de 2026): la libreria mide y acumula en
+ *   ticks y los umbrales (RF_MIN_PULSE y RF_MANTENIDO_TIME_OUT) se pasan a ticks
+ *   al compilar: no hay ninguna conversion en tiempo de ejecucion y no se compila
+ *   RfTicksDiv3() (235 palabras de ROM menos en el MuRF, un PIC16F1455). Las
+ *   comparaciones dan lo mismo que en el modo exacto (como mucho, 1 tick de
+ *   diferencia).
  *   GetRFTime() sigue devolviendo us: convierte al leer, y la conversion solo
  *   ocupa ROM si el proyecto la llama. Las variables globales de duracion
  *   (HighPulseDuration, TotalPulseDuration, LastFrameDuration,
- *   TotalFrameDuration, TimeSinceLastValidFrame) quedan en ticks: para leerlas
+ *   TotalFrameDuration, TimeSinceLastValidFrame) estan en ticks: para leerlas
  *   en us, RF_UNITS_TO_US().
+ * - Exacto: definir RF_RX_US antes de incluir rf_rx.c. Cada pulso se pasa a us
+ *   al medirlo, con RfTicksDiv3(), y todas las variables de duracion estan en
+ *   us (como hasta diciembre de 2026). Solo hace falta si el proyecto lee esas
+ *   variables directamente esperando us.
+ * RF_RX_TICKS (el define del modo ticks cuando no era el de por defecto) se sigue
+ * aceptando y no cambia nada.
  *
- * "Unidades" son las de la libreria: us en el modo exacto y ticks en el barato.
+ * "Unidades" son las de la libreria: ticks por defecto y us con RF_RX_US.
  *   RF_TICKS_TO_US(t)		ticks a us exactos, en tiempo de ejecucion
  *   RF_US_TO_TICKS(us)		us a ticks (x 3/2), para constantes (al compilar)
  *   RF_UNITS_TO_US(x)		unidades a us (en el modo exacto no hace nada)
@@ -87,7 +91,7 @@
     // t / 3 con desplazamientos y sumas (Hacker's Delight, divu3): exacto y sin
     // la division de 32 bits por software (~70 us en un PIC16), que se ejecuta en
     // cada vuelta de DataReady() y hacia perder flancos con tramas cortas.
-    // CCS no compila las funciones a las que no se llama: en el modo barato solo
+    // CCS no compila las funciones a las que no se llama: en el modo ticks solo
     // ocupa ROM si el proyecto usa GetRFTime() o RF_TICKS_TO_US().
     int32 RfTicksDiv3(int32 n){
         int32 q;
@@ -109,14 +113,17 @@
     #define RF_US_TO_TICKS(x)    (x)
 #endif
 
-#ifdef RF_RX_TICKS
-    #define RF_TICKS_TO_UNITS(x)	(x)
-    #define RF_UNITS_TO_US(x)		RF_TICKS_TO_US(x)
-    #define RF_US_TO_UNITS(x)		RF_US_TO_TICKS(x)
-#else
+#ifdef RF_RX_US
+    #ifdef RF_RX_TICKS
+        #error "rf_rx: RF_RX_US (modo exacto) y RF_RX_TICKS no pueden ir juntos"
+    #endif
     #define RF_TICKS_TO_UNITS(x)	RF_TICKS_TO_US(x)
     #define RF_UNITS_TO_US(x)		(x)
     #define RF_US_TO_UNITS(x)		(x)
+#else
+    #define RF_TICKS_TO_UNITS(x)	(x)
+    #define RF_UNITS_TO_US(x)		RF_TICKS_TO_US(x)
+    #define RF_US_TO_UNITS(x)		RF_US_TO_TICKS(x)
 #endif
 
 //umbrales en unidades de la libreria (son constantes: no ocupan ROM de mas)
@@ -150,7 +157,8 @@ int8 Cycles = 0;					//vueltas del timer1
 int8 CountedCycles = 0;				//vueltas del timer1 almacenadas para que no cambien en una posible interrupcion
 #endif
 // Todas las duraciones (HighPulseDuration, TotalPulseDuration, etc.) se expresan en
-// unidades de la libreria: us reales, o ticks si se define RF_RX_TICKS a 24/48 MHz.
+// unidades de la libreria: ticks del timer (a 24/48 MHz, 2/3 us), o us reales con RF_RX_US.
+// En el resto de frecuencias, 1 tick = 1 us.
 int16 HighPulseDuration = 0;		//duracion de la parte alta del pulso, en unidades
 int16 TotalPulseDuration = 0;		//duracion del pulso completo (alta + baja)), en unidades
 

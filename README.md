@@ -8,7 +8,7 @@ Para 24MHz y 48MHz se utilizan prescalers especiales:
 - 24MHz: DIV_4 -> 1.5MHz (0.666μs por tick)
 - 48MHz: DIV_8 -> 1.5MHz (0.666μs por tick)
 
-Por defecto, la librería convierte cada pulso a microsegundos reales con la macro `RF_TICKS_TO_US()`, así que todas las mediciones y comparaciones de tiempo se hacen en microsegundos, independientemente de la frecuencia del reloj. A 24 y 48 MHz se puede elegir un modo más barato en ROM que mide en ticks: ver **Modo de tiempos a 24 y 48 MHz**.
+Por defecto, la librería mide en ticks del timer y pasa sus umbrales a ticks al compilar; `GetRFTime()` devuelve siempre microsegundos. A 24 y 48 MHz, `RF_RX_US` hace que convierta cada pulso a microsegundos reales al medirlo: ver **Modo de tiempos a 24 y 48 MHz**.
 
 # 📡 Biblioteca RF
 
@@ -100,24 +100,28 @@ Este valor es importante ya que la libreria desecha pulsos de menos de RF_MIN_PU
 ### ⏲️ Modo de tiempos a 24 y 48 MHz
 A 24 y 48 MHz el timer cuenta ticks de 2/3 µs. Hay dos modos (en el resto de frecuencias, 1 tick = 1 µs y los dos son iguales):
 
-| | Exacto (por defecto) | Barato (`RF_RX_TICKS`) |
+| | Ticks (por defecto) | Exacto (`RF_RX_US`) |
 | --- | --- | --- |
-| Mide y acumula en | µs: convierte cada pulso con `RfTicksDiv3()` | ticks, sin convertir |
-| Umbrales (`RF_MIN_PULSE`, `RF_MANTENIDO_TIME_OUT`) | en µs | pasados a ticks al compilar |
-| `GetRFTime()` | µs | µs (convierte al leer) |
-| Variables de duración (`HighPulseDuration`, `TotalPulseDuration`, `LastFrameDuration`, `TotalFrameDuration`, `TimeSinceLastValidFrame`) | µs | ticks |
-| ROM en el MuRF (PIC16F1455, `murf_cmd_bl`) | 6706 palabras | 6471 palabras (235 menos) |
+| Mide y acumula en | ticks, sin convertir | µs: convierte cada pulso con `RfTicksDiv3()` |
+| Umbrales (`RF_MIN_PULSE`, `RF_MANTENIDO_TIME_OUT`) | pasados a ticks al compilar | en µs |
+| `GetRFTime()` | µs (convierte al leer) | µs |
+| Variables de duración (`HighPulseDuration`, `TotalPulseDuration`, `LastFrameDuration`, `TotalFrameDuration`, `TimeSinceLastValidFrame`) | ticks | µs |
+| ROM en el MuRF (PIC16F1455, `murf_cmd_bl`) | 6471 palabras | 6706 palabras (235 más) |
 
-Para usar el modo barato, definir `RF_RX_TICKS` antes de incluir la librería:
+```diff
+- ATENCIÓN! Desde diciembre de 2026 el modo por defecto es el de ticks. Antes era el exacto.
+```
+Si un proyecto a 24 o 48 MHz lee directamente las variables de duración esperando µs, o las compara con constantes propias en µs, hay que definir `RF_RX_US` antes de incluir la librería para que siga igual:
 ```c
-#define RF_RX_TICKS
+#define RF_RX_US
 #include "rf_library/rf_rx.c"
 ```
+Si solo usa `GetRFTime()`, no hace falta tocar nada: sigue dando µs. `RF_RX_TICKS`, el define que activaba el modo ticks cuando no era el de por defecto, se sigue aceptando y no cambia nada (con `RF_RX_US` da error).
 
-- Los dos modos reciben igual. Los decodificadores comparan proporciones entre la parte alta y el pulso entero, que no dependen de la unidad, y los umbrales absolutos (el pulso mínimo, que sale de `RF_TRAMA_MINIMA`, y el tiempo de `RFmantenido`) se pasan a ticks al compilar (×3/2): como mucho cambian en 1 tick (con `RF_TRAMA_MINIMA` por defecto, el pulso mínimo da exactamente lo mismo). El tiempo de `RFmantenido` es incluso algo más preciso en el barato, porque no redondea cada pulso al sumarlo.
-- El exacto conviene si al proyecto le sobra ROM o usa mucho las variables de duración en µs. El barato, si va justo de ROM, como el MuRF.
-- `GetRFTime()` devuelve µs en los dos modos. En el barato convierte al leer, con `RfTicksDiv3()`; CCS no compila las funciones a las que no se llama, así que esa conversión solo ocupa ROM si el proyecto usa `GetRFTime()` (y entonces el barato ocupa casi lo mismo que el exacto: en el MuRF, 6707 palabras).
-- Si el proyecto lee directamente las variables de duración, en el modo barato están en ticks. `RF_UNITS_TO_US(x)` las pasa a µs en los dos modos (en el exacto no hace nada), y `RF_US_TO_UNITS(us)` pasa una constante propia en µs a la unidad de la librería al compilar, para compararla sin convertir nada.
+- Los dos modos reciben igual. Los decodificadores comparan proporciones entre la parte alta y el pulso entero, que no dependen de la unidad, y los umbrales absolutos (el pulso mínimo, que sale de `RF_TRAMA_MINIMA`, y el tiempo de `RFmantenido`) se pasan a ticks al compilar (×3/2): como mucho cambian en 1 tick (con `RF_TRAMA_MINIMA` por defecto, el pulso mínimo da exactamente lo mismo). Probado en un MuRF real: el modo ticks suelta `RFmantenido` igual que el exacto y decodifica igual o mejor (con tramas de 24 ms, en el límite, a veces sí; el exacto, no).
+- El modo ticks gasta menos CPU en cada flanco y su tiempo es incluso algo más preciso, porque convierte una sola vez la suma en vez de redondear cada pulso.
+- `GetRFTime()` devuelve µs en los dos modos. En el de ticks convierte al leer, con `RfTicksDiv3()`; CCS no compila las funciones a las que no se llama, así que esa conversión solo ocupa ROM si el proyecto usa `GetRFTime()` (y entonces ocupa casi lo mismo que el exacto: en el MuRF, 6707 palabras).
+- Para leer directamente las variables de duración sin depender del modo, `RF_UNITS_TO_US(x)` las pasa a µs (con `RF_RX_US` no hace nada), y `RF_US_TO_UNITS(us)` pasa una constante propia en µs a la unidad de la librería al compilar, para compararla sin convertir nada.
 
 ### ⏱️ Antirebote de Señal
 ```diff
@@ -161,7 +165,7 @@ Si preferimos una respuesta más fiable pero menos ágil, podemos establecer est
 
 ### 📡 Estado y Datos
 - `DataReady()`: Devuelve `TRUE` cuando se ha recibido una trama completa.
-- `GetRFTime()`: Devuelve el tiempo (`int32`) en microsegundos de la última trama completa (también con `RF_RX_TICKS`).
+- `GetRFTime()`: Devuelve el tiempo (`int32`) en microsegundos de la última trama completa, en los dos modos de tiempos.
 
 ---
 

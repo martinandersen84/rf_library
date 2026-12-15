@@ -33,10 +33,10 @@ void RF_timer_isr(void){
  * cada 1us en la mayoría de frecuencias (4, 8, 16, 32 MHz).
  * Para 24MHz y 48MHz, el timer incrementa cada 0.666us usando prescaler de 4 o 8.
  * 
- * Por defecto la librería convierte internamente los valores de ticks a microsegundos
- * reales con la macro RF_TICKS_TO_US(), por lo que todas las mediciones y comparaciones
- * de tiempo se hacen en microsegundos. Con RF_RX_TICKS (24 y 48 MHz) se mide en ticks
- * y son los umbrales los que se pasan a ticks al compilar (ver rf_rx.h).
+ * Por defecto la librería mide en ticks del timer y son los umbrales los que se pasan
+ * a ticks al compilar; GetRFTime() devuelve us. Con RF_RX_US convierte cada pulso a
+ * microsegundos reales con la macro RF_TICKS_TO_US() y todo se mide en us. Solo cambia
+ * algo a 24 y 48 MHz (ver rf_rx.h).
  */
 void EncenderRF(void){
 #ifdef RF_RX_TIMER0
@@ -311,7 +311,7 @@ int32 time = 0;		//variable temporal para almacenar tiempos
 		ticks = TmrVal;										//obtenemos duracion del ultimo pulso
 #endif
 
-		time = RF_TICKS_TO_UNITS(ticks);	//convertimos a uS si es necesario (no con RF_RX_TICKS)
+		time = RF_TICKS_TO_UNITS(ticks);	//convertimos a uS solo con RF_RX_US
 		
 		//hubo flanco ascendente __↑̅̅|__
 		if(INTEDG == FALLING){
@@ -360,8 +360,9 @@ short DataReady(void){
 
 /*
  * Devuelve el tiempo que ha durado la ultima trama RF
- * Devuelve el valor en microsegundos (us), tambien con RF_RX_TICKS (entonces
- * convierte al leer, y solo en ese caso usa RfTicksDiv3())
+ * Devuelve el valor en microsegundos (us) en los dos modos. Por defecto
+ * convierte al leer con RfTicksDiv3(), que solo ocupa ROM si se llama a esta
+ * funcion; con RF_RX_US ya esta en us
  *
  * Usa 10 de ROM
  */
