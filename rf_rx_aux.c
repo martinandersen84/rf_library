@@ -35,25 +35,30 @@ short Match = FALSE;	//indica si hubo alguna coincidencia
 	//recorre los mandos
 	for(int m = 0; m < NUM_MANDOS_RF; m++){		
 		//printf("Rcv: 0x%04LX / Masked: 0x%04LX / Mem: 0x%04LX\r\n", Recibido.Gen.Addr, Recibido.Gen.Addr & RF_ADDR_MASK;, MemRF[m].Addr);
-		if(addr == MemRF[m].Addr){
+		if((MemRF[m].Addr != RF_ADDR_VACIA) && (addr == MemRF[m].Addr)){
 			ButtonMatch[m] = 0;	//borro previas recepciones
 
 #if RF_ADDR_BITS == 16
             // Mando de 4/8 canales (8 bits de datos)
+            // Los codigos de los mandos de 4 y de 8 canales se solapan (0x03, 0x0C,
+            // 0x30 y 0xC0 estan en los dos), asi que hay que elegir la tabla:
+            // por defecto 4 canales; con RF_MANDO_8CH, 8 canales.
             switch (data) {
-                case BTN_4CH_D0:
+#ifdef RF_MANDO_8CH
                 case BTN_8CH_1: bit_set(ButtonMatch[m], 0); break;
-                case BTN_4CH_D1:
                 case BTN_8CH_2: bit_set(ButtonMatch[m], 1); break;
-                case BTN_4CH_D2:
                 case BTN_8CH_3: bit_set(ButtonMatch[m], 2); break;
-                case BTN_4CH_D3:
                 case BTN_8CH_4: bit_set(ButtonMatch[m], 3); break;
-
                 case BTN_8CH_5: bit_set(ButtonMatch[m], 4); break;
-				case BTN_8CH_6: bit_set(ButtonMatch[m], 5); break;
-				case BTN_8CH_7: bit_set(ButtonMatch[m], 6); break;
-				case BTN_8CH_8: bit_set(ButtonMatch[m], 7); break;
+                case BTN_8CH_6: bit_set(ButtonMatch[m], 5); break;
+                case BTN_8CH_7: bit_set(ButtonMatch[m], 6); break;
+                case BTN_8CH_8: bit_set(ButtonMatch[m], 7); break;
+#else
+                case BTN_4CH_D0: bit_set(ButtonMatch[m], 0); break;
+                case BTN_4CH_D1: bit_set(ButtonMatch[m], 1); break;
+                case BTN_4CH_D2: bit_set(ButtonMatch[m], 2); break;
+                case BTN_4CH_D3: bit_set(ButtonMatch[m], 3); break;
+#endif
                 default: break;
             }
 #elif RF_ADDR_BITS == 12
@@ -97,7 +102,7 @@ short Match = FALSE;	//indica si hubo alguna coincidencia
 		//printf("M%u: ", m);
 		//printf("0x %08LX\r\n", MemRF[m][0].Completo);
 		
-		if(Recibido.Completo == MemRF[m][0].Completo){
+		if((MemRF[m][0].Completo != RF_MEM_VACIA) && (Recibido.Completo == MemRF[m][0].Completo)){
 			bit_set(ButtonMatch[m], 0);	//marco el canal 1 de cada mando que se haya presionado
 			Match = TRUE;
 			/*printf("Y\r\n");
@@ -108,7 +113,7 @@ short Match = FALSE;	//indica si hubo alguna coincidencia
 	#else
 		//recorre los canales
 		for(int c = 0; c < NUM_CANALES_RF; c++){
-			if(Recibido.Completo == MemRF[m][c].Completo){
+			if((MemRF[m][c].Completo != RF_MEM_VACIA) && (Recibido.Completo == MemRF[m][c].Completo)){
 				bit_set(ButtonMatch[m], c);	//marco cada canal de cada mando que se haya presionado
 				Match = TRUE;
 			}
@@ -150,7 +155,7 @@ short Match = FALSE;	//indica si hubo alguna coincidencia
 	//recorre los mandos
 	for(int m = 0; m < NUM_MANDOS_RF; m++){		
 		//printf("Rcv: 0x%04LX / Masked: 0x%04LX / Mem: 0x%04LX\r\n", DatosRF->Gen.Addr, DatosRF->Gen.Addr & RF_ADDR_MASK;, MemRF[m].Addr);
-		if((DatosRF->Gen.Addr & RF_ADDR_MASK) == MemRF[m].Addr){
+		if((MemRF[m].Addr != RF_ADDR_VACIA) && ((DatosRF->Gen.Addr & RF_ADDR_MASK) == MemRF[m].Addr)){
 			Match = TRUE;
 		}
 	}
@@ -171,14 +176,14 @@ short Match = FALSE;	//indica si hubo alguna coincidencia
 		
 	//cuando solo hay un canal podemos optimizar el codigo
 	#if NUM_CANALES_RF == 1
-		if(DatosRF->Completo == MemRF[m][0].Completo){
+		if((MemRF[m][0].Completo != RF_MEM_VACIA) && (DatosRF->Completo == MemRF[m][0].Completo)){
 			bit_set(ButtonMatch[m], 0);	//marco el canal 1 de cada mando que se haya presionado
 			Match = TRUE;
 		}
 	#else
 		//recorre los canales
 		for(int c = 0; c < NUM_CANALES_RF; c++){
-			if(DatosRF->Completo == MemRF[m][c].Completo){
+			if((MemRF[m][c].Completo != RF_MEM_VACIA) && (DatosRF->Completo == MemRF[m][c].Completo)){
 				bit_set(ButtonMatch[m], c);	//marco cada canal de cada mando que se haya presionado
 				Match = TRUE;
 			}
@@ -262,6 +267,7 @@ void GrabarMando(void){
 #endif
 	
 	enable_interrupts(GLOBAL);
+	RF_Resync();	//pueden haberse perdido flancos mientras se grababa
 }
 
 /*
@@ -291,6 +297,7 @@ void GrabarMando(rfRemote* DatosRF){
 #endif
 	
 	enable_interrupts(GLOBAL);
+	RF_Resync();	//pueden haberse perdido flancos mientras se grababa
 }
 
 /*
@@ -316,6 +323,7 @@ void GrabarBloqueMandos(void){
 	}
 	
 	enable_interrupts(GLOBAL);
+	RF_Resync();	//pueden haberse perdido flancos mientras se grababa
 }
 
 /*
@@ -341,6 +349,7 @@ void GrabarBloqueMandos(rfRemote* DatosRF){
 	}
 	
 	enable_interrupts(GLOBAL);
+	RF_Resync();	//pueden haberse perdido flancos mientras se grababa
 }
 #endif
 #endif
@@ -425,6 +434,7 @@ void BorrarMandos(void){
 	}
 	
 	enable_interrupts(GLOBAL);
+	RF_Resync();	//pueden haberse perdido flancos mientras se grababa
 }
 
 /*
@@ -434,13 +444,13 @@ void BorrarMandos(void){
  * offset: cuantas posiciones la mueve
  */
 void MoverBloque(int from, int to, int offset){
-	disable_interrupts(GLOBAL);
-	
+int v;
+	//se llama con las interrupciones ya desactivadas: no las reactiva (E3)
 	for(int x = to; (x >= from) && (x <= to); x--){
-		write_eeprom(x+offset, read_eeprom(x));
+		v = read_eeprom(x);
+		if(read_eeprom(x+offset) != v)		//solo graba lo que cambia: ~4 ms menos por byte igual
+			write_eeprom(x+offset, v);
 	}
-	
-	enable_interrupts(GLOBAL);
 }
 
 #if definedinc(STDOUT)

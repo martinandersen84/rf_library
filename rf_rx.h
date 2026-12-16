@@ -172,6 +172,22 @@ int32 LastFrameDuration = 0;		//duracion de la ultima trama recibida, en unidade
 int32 TotalFrameDuration = 0;		//duracion de todos los pulsos recibidos, en unidades
 int32 TimeSinceLastValidFrame = 0;	//tiempo transcurrido desde el ultimo dato valido, en unidades
 
+#ifdef RF_RX_FIFO
+//cola de flancos (RF_RX_FIFO): permite que el lazo principal tarde en llamar a DataReady()
+#ifndef RF_FIFO_SIZE
+#define RF_FIFO_SIZE	16			//flancos (potencia de 2): 3 bytes de RAM cada uno
+#endif
+#if (RF_FIFO_SIZE & (RF_FIFO_SIZE - 1)) != 0
+	#error "RF_FIFO_SIZE tiene que ser potencia de 2"
+#endif
+int16 RfFifoT[RF_FIFO_SIZE];		//duracion de cada flanco, en ticks
+int8 RfFifoE[RF_FIFO_SIZE];			//tipo de flanco (RISING/FALLING)
+int8 RfFifoIn = 0;
+int8 RfFifoOut = 0;
+int8 RfFifoN = 0;
+int1 RfFifoOvf = FALSE;
+#endif
+
 rfRemote rfBuffer;					//buffer de recepcion
 rfRemote rfReceived;				//data received
 
@@ -186,6 +202,7 @@ short DataReady(void);
 int32 GetRFTime(void);
 void RestartRFmantenido(void);
 void LimpiarRF(void);
+void RF_Resync(void);
 
 #endif	/* RF_RX_H */
 

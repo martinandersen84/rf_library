@@ -14,7 +14,27 @@ void EXT_isr(void){
 		Cycles = 0;			//reset cycles
 	}
 	
+#ifdef RF_RX_FIFO
+	//cola de flancos: el lazo principal puede tardar en llamar a DataReady()
+	if(RfFifoN < RF_FIFO_SIZE){
+	#ifdef RF_RX_TIMER0
+		if(CountedCycles > 255)
+			RfFifoT[RfFifoIn] = 0xFFFF;		//pulso de mas de 65535 ticks: se satura
+		else
+			RfFifoT[RfFifoIn] = make16((int8)CountedCycles, TmrVal);
+	#else
+		RfFifoT[RfFifoIn] = TmrVal;
+	#endif
+		RfFifoE[RfFifoIn] = INTEDG;			//flanco que acaba de llegar
+		RfFifoIn = (RfFifoIn + 1) & (RF_FIFO_SIZE - 1);
+		RfFifoN++;
+	}
+	else{
+		RfFifoOvf = TRUE;					//cola llena: se pierde el flanco
+	}
+#else
 	flagPulse = TRUE;
+#endif
 	INTEDG = !INTEDG;	//invertimos el flanco de interrupcion
 }
 
@@ -83,7 +103,7 @@ void EncenderRF(void){
 	enable_interrupts(INT_TIMER1);	//enable interrupt
 #endif
 
-	ext_int_edge(L_TO_H);			//configuramos flanco de interrupcion
+	RF_Resync();					//estado limpio y flanco de subida
 	enable_interrupts(INT_EXT);		//habilitamos interrupcion por flanco
 	enable_interrupts(GLOBAL);		//habilitamos interrupciones globales
 }
@@ -398,25 +418,43 @@ int16 dutyLowMax = TotalPulseDuration >> 1;	//duty tiene que ser menor que el ti
  */
 short CalcTimes(void){
 int1 PulseReady = FALSE;
+int1 hayFlanco = FALSE;
+int1 subida = FALSE;
 int32 ticks = 0;	//variable temporal para almacenar ticks
 int32 time = 0;		//variable temporal para almacenar tiempos
 
-	//si hubo pulso cuenta duracion del pulso, duracion de la trama y tiempo desde ultima trama
+#ifdef RF_RX_FIFO
+	if(RfFifoOvf == TRUE){			//se perdieron flancos: se vacia la cola y se empieza de nuevo
+		RF_Resync();
+	}
+	else if(RfFifoN > 0){
+		ticks = RfFifoT[RfFifoOut];
+		subida = (RfFifoE[RfFifoOut] == RISING);
+		RfFifoOut = (RfFifoOut + 1) & (RF_FIFO_SIZE - 1);
+		RfFifoN--;					//DECF: atomico frente a la ISR
+		hayFlanco = TRUE;
+	}
+#else
 	if(flagPulse == TRUE){
 		flagPulse = FALSE;
 		
 		//asumimos que un pulso no puede durar mas de 65535 uS
-		//si usamos el mismo calculo para el timer 1, la funcion ocuparia +20 de ROM
 #ifdef RF_RX_TIMER0
-		ticks = (CountedCycles * TIMER_MAX_VAL) + TmrVal;	//obtenemos duracion del ultimo pulso
+		ticks = make32((int8)(CountedCycles >> 8), (int8)CountedCycles, TmrVal);	//vueltas*256 + timer, en 32 bits y sin multiplicar (E5)
 #else
 		ticks = TmrVal;										//obtenemos duracion del ultimo pulso
 #endif
+		subida = (INTEDG == FALLING);	//ya se invirtio: el que llego fue de subida
+		hayFlanco = TRUE;
+	}
+#endif
 
+	//si hubo pulso cuenta duracion del pulso, duracion de la trama y tiempo desde ultima trama
+	if(hayFlanco == TRUE){
 		time = RF_TICKS_TO_UNITS(ticks);	//convertimos a uS solo con RF_RX_US
 		
 		//hubo flanco ascendente __↑̅̅|__
-		if(INTEDG == FALLING){
+		if(subida == TRUE){
 			TotalPulseDuration = time;												//guardamos tiempo desde el ultimo pulso
 			TotalFrameDuration = TotalFrameDuration + TotalPulseDuration;			//incrementamos duracion de la trama
 			TimeSinceLastValidFrame = TimeSinceLastValidFrame + TotalPulseDuration;	//incrementamos tiempo desde ultima trama
@@ -453,11 +491,23 @@ int32 time = 0;		//variable temporal para almacenar tiempos
  * Usa 9 de ROM
  */
 short DataReady(void){
+#ifdef RF_RX_FIFO
+	//procesa todos los flancos pendientes de la cola (o hasta completar una trama)
+	do{
+		if(CalcTimes() == TRUE){			//comprueba si se recibio pulso
+			if(DataFrameComplete() == TRUE)
+				return(TRUE);
+		}
+	}while(RfFifoN > 0);
+	
+	return(FALSE);
+#else
 	if(CalcTimes() == TRUE){				//comprueba si se recibio pulso
 		return(DataFrameComplete());
 	}
 	
 	return(FALSE);	//default behaviour
+#endif
 }
 
 /*
@@ -490,4 +540,33 @@ void LimpiarRF(void){
 	CountedBits = 0;	//noise
 	TotalFrameDuration = 0;
 	flagPulseSync = FALSE;
+#if defined(RF_DECODE_V3) || defined(RF_DECODE_V4)
+	rfShift.Completo = 0;
+#endif
+}
+
+/*
+ * Vuelve a sincronizar la recepcion despues de un rato con las interrupciones
+ * desactivadas (grabar en EEPROM, enviar a WS2812...). Si en ese rato llegaron
+ * dos flancos, INTEDG queda al reves que la senal y se miden las partes altas
+ * como bajas hasta que el ruido lo corrige. Descarta la trama a medias, vacia la
+ * cola de flancos y espera al siguiente flanco de subida.
+ * EncenderRF() y las funciones que graban en EEPROM ya la llaman.
+ * No enciende la recepcion si estaba apagada con ApagarRF().
+ */
+void RF_Resync(void){
+int1 activa = interrupt_enabled(INT_EXT);
+	disable_interrupts(INT_EXT);
+	LimpiarRF();
+	flagPulse = FALSE;
+#ifdef RF_RX_FIFO
+	RfFifoIn = 0;
+	RfFifoOut = 0;
+	RfFifoN = 0;
+	RfFifoOvf = FALSE;
+#endif
+	ext_int_edge(L_TO_H);
+	clear_interrupt(INT_EXT);
+	if(activa)
+		enable_interrupts(INT_EXT);
 }

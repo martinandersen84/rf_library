@@ -63,6 +63,10 @@
 #define MANTENIDO_RISING	1
 #define MANTENIDO_FALLING	2
 
+/* POSICIONES VACIAS (EEPROM borrada) */
+#define RF_MEM_VACIA	0x00FFFFFF		//mando/canal sin grabar
+#define RF_ADDR_VACIA	0xFFFF			//direccion sin grabar
+
 /* VARIABLES */
 short flagSync = false;		//indica si estamos grabando un mando
 int ButtonMatch[NUM_MANDOS_RF];//indica que botones se presionaron de cada mando (max 8 botones por mando, 1bit cada boton)
