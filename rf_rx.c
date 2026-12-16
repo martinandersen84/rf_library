@@ -225,6 +225,94 @@ int16 dutyLowMax = TotalPulseDuration >> 1;	//duty tiene que ser menor que el ti
 	
 	return(FALSE);			//incomplete data frame, returns FALSE
 }
+#elif defined(RF_DECODE_V3)
+/* SYNC AL FINAL CON BIT CENTINELA V3 */
+/*
+ * Cada pulso entra como bit en rfShift (4 bytes) sin contar bits. Al llegar un
+ * SYNC se mira si desde el SYNC anterior han entrado exactamente 24 bits: el SYNC
+ * deja un 1 (centinela) en el bit 31 y cada bit lo desplaza una posicion a la
+ * derecha, asi que tras 24 bits el centinela queda en el bit 7 y el byte bajo vale
+ * 0x80. Con menos o mas bits el byte bajo es otro valor y la trama se descarta.
+ * Valida la trama con el SYNC de antes y el de despues (formato PT2262: palabra +
+ * SYNC), por lo que la trama se entrega un SYNC mas tarde que en V2 (~32 alfa).
+ */
+rfRemote rfShift;
+
+short DataFrameComplete(void){
+int16 syncMin = TotalPulseDuration >> 6;
+int16 syncMax = TotalPulseDuration >> 4;
+int16 dutyLowMax = TotalPulseDuration >> 1;
+
+	if(TotalPulseDuration < RF_MIN_PULSE_UNITS){		//ruido: invalida lo recibido
+		rfShift.Bytes.Lo = 0;
+		TotalFrameDuration = 0;
+		return(FALSE);
+	}
+
+	/* PULSO SYNC */
+	if((HighPulseDuration > syncMin) && (HighPulseDuration < syncMax)){
+		if(rfShift.Bytes.Lo == 0x80){		//exactamente 24 bits desde el SYNC anterior
+			rfReceived.Completo = rfShift.Completo >> 8;
+			rfShift.Completo = 0x80000000;	//centinela para la siguiente trama
+			RestartRFmantenido();
+			LastFrameDuration = TotalFrameDuration;
+			TotalFrameDuration = 0;
+			return(TRUE);
+		}
+		rfShift.Completo = 0x80000000;		//centinela
+		TotalFrameDuration = 0;
+		return(FALSE);
+	}
+
+	/* PULSO CERO / UNO */
+	shift_right(&rfShift, 4, HighPulseDuration >= dutyLowMax);
+	return(FALSE);
+}
+#elif defined(RF_DECODE_V4)
+/* SYNC AL PRINCIPIO CON BIT CENTINELA V4 */
+/*
+ * Como V2 (el SYNC marca el inicio y la trama se entrega en el bit 24), pero sin
+ * contador de bits: el SYNC deja un 1 (centinela) en el bit 31 de rfShift y cada
+ * bit lo desplaza a la derecha. Cuando el centinela llega al bit 7 (byte bajo =
+ * 0x80) han entrado 24 bits y la trama esta completa.
+ */
+rfRemote rfShift;
+
+short DataFrameComplete(void){
+int16 syncMin = TotalPulseDuration >> 6;
+int16 syncMax = TotalPulseDuration >> 4;
+int16 dutyLowMax = TotalPulseDuration >> 1;
+
+	if(TotalPulseDuration < RF_MIN_PULSE_UNITS){		//ruido: invalida lo recibido
+		rfShift.Completo = 0;
+		TotalFrameDuration = 0;
+		return(FALSE);
+	}
+
+	/* PULSO SYNC */
+	if((HighPulseDuration > syncMin) && (HighPulseDuration < syncMax)){
+		rfShift.Completo = 0x80000000;		//centinela
+		return(FALSE);
+	}
+
+	if(rfShift.Completo == 0){				//sin SYNC previo: ruido
+		TotalFrameDuration = 0;
+		return(FALSE);
+	}
+
+	/* PULSO CERO / UNO */
+	shift_right(&rfShift, 4, HighPulseDuration >= dutyLowMax);
+
+	if(rfShift.Bytes.Lo == 0x80){			//24 bits desde el SYNC
+		rfReceived.Completo = rfShift.Completo >> 8;
+		rfShift.Completo = 0;
+		RestartRFmantenido();
+		LastFrameDuration = TotalFrameDuration;
+		TotalFrameDuration = 0;
+		return(TRUE);
+	}
+	return(FALSE);
+}
 #else
 /* OPTIMIZADA CON SYNC AL PRINCIPIO V2 */
 /* 
