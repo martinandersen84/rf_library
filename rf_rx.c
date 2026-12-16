@@ -110,7 +110,14 @@ void ApagarRF(void){
  * 
  * Ocupa unos 230 de ROM
  */
+#define MIN_ZERO	15		//duty en %: cero teorico = 25
+#define MAX_ZERO	35
+#define MIN_ONE		65		//uno teorico = 75
+#define MAX_ONE		85
+#define MIN_SYNC	1		//sync teorico = 3,125
+#define MAX_SYNC	5
 short DataFrameComplete(void){
+int8 Duty;
 	//comprobamos si el pulso es suficientemente largo y asi evitar analizar "ruido"
 	if(TotalPulseDuration > RF_MIN_PULSE_UNITS){
 		Duty = ((int32)HighPulseDuration * 100) / TotalPulseDuration;
@@ -120,6 +127,10 @@ short DataFrameComplete(void){
 			if(CountedBits == RF_BUFFER_SIZE){		//la trama esta completa?
 				CountedBits = 0;				//reinicio variable
 				rfBuffer.Bytes.Nul = 0;
+				rfReceived.Completo = rfBuffer.Completo;
+				RestartRFmantenido();
+				LastFrameDuration = TotalFrameDuration;
+				TotalFrameDuration = 0;
 				return(TRUE);					//trama completa, devuelvo TRUE
 			}
 
@@ -142,11 +153,13 @@ short DataFrameComplete(void){
 		/* RUIDO */
 		else{
 			CountedBits = 0;	//reinicio variable
+			TotalFrameDuration = 0;
 		}
 	}
 	//esto es ruido, el pulso es menor a lo que podemos esperar
 	else{
 		CountedBits = 0;		//reinicio variable
+		TotalFrameDuration = 0;
 	}
 	
 	return(FALSE);				//trama incompleta, devuelvo FALSE
@@ -181,6 +194,7 @@ int16 dutyLowMax = TotalPulseDuration >> 1;	//duty tiene que ser menor que el ti
 			if(CountedBits == RF_BUFFER_SIZE){	//data frame complete?
 				CountedBits = 0;			//restart counted bits
 				rfBuffer.Bytes.Nul = 0;
+				rfReceived.Completo = rfBuffer.Completo;
 				RestartRFmantenido();
 				
 				LastFrameDuration = TotalFrameDuration;
@@ -200,7 +214,7 @@ int16 dutyLowMax = TotalPulseDuration >> 1;	//duty tiene que ser menor que el ti
 				shift_right(&rfBuffer,3,1);	//shift in received bit
 			}
 			
-			if(CountedBits < BUFFER_SIZE)	//no more than BUFFER_SIZE
+			if(CountedBits < RF_BUFFER_SIZE)	//no more than RF_BUFFER_SIZE
 				++CountedBits;				//adds one
 		}
 	}
