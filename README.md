@@ -150,17 +150,33 @@ Hay dos decodificadores. Por defecto se usa **V2**; para usar **V3**, definir an
 | Cómo funciona | El SYNC marca el inicio; la trama se entrega al llegar el bit 24 | Los bits entran en un registro con un bit centinela; al llegar un SYNC se acepta solo si entraron exactamente 24 bits |
 | Cuándo entrega la trama | Al acabar el bit 24 | Al acabar el SYNC siguiente (~32α después, unos 11 ms con α = 350 µs) |
 | Última trama de cada pulsación | Se recibe | Se pierde (su SYNC final no tiene un flanco detrás que lo cierre) |
-| Ruido sin mando (3 pruebas de 3000 pulsos aleatorios) | 3–15 tramas falsas por prueba | 0–7 tramas falsas por prueba |
+| Ruido sin mando, simulador (3 pruebas de 3000 pulsos aleatorios) | 3–15 tramas falsas por prueba | 0–7 tramas falsas por prueba |
+| Ruido sin mando, receptor real (1 minuto) | 2,0 tramas falsas por segundo | 2,5 tramas falsas por segundo |
 | Pico de ruido dentro de una trama | Puede dar un código equivocado | Descarta la trama |
 | Ciclos por pulso (media / máx.) | 110 / 140 | 101 / 127 |
 | ROM / RAM | referencia | +6 palabras / +4 bytes |
 
-V2 da la respuesta más rápida (sirve para reaccionar con una sola trama); V3 filtra mejor el ruido a cambio de una trama de retraso. Medido en el simulador de MPLAB X con un 16F1825 a 32 MHz.
+V2 da la respuesta más rápida (sirve para reaccionar con una sola trama). Con ruido sintético V3 dejaba pasar menos tramas falsas, pero con el ruido de un receptor real deja pasar las mismas o más, y entrega la trama una más tarde: no compensa. Medido con un 16F1825 a 32 MHz, en el simulador de MPLAB X y en placa (ver **Ruido y validación de tramas**).
 
 Las versiones V0 y V1 se quitaron en diciembre de 2026. V0 era la que menos ruido dejaba pasar, pero tardaba unos 1760 ciclos por pulso (16 veces más que V2) y no recibía nada con variaciones de ±170 µs en los pulsos. V1 dejaba pasar el mismo ruido que V2 y además entregaba la trama una más tarde, como V3. Definir `RF_DECODE_V0` o `RF_DECODE_V1` da un error de compilación.
 
 ### 🧹 Ruido y validación de tramas
-Ningún decodificador puede distinguir siempre el ruido de una trama: con un receptor que mete mucho ruido en ausencia de señal, de vez en cuando aparecerá una trama válida aleatoria. La librería no la descarta para no retrasar la respuesta. Si la aplicación necesita más seguridad, debe aceptar una trama solo cuando llega dos veces seguida igual (comparando `Recibido` con `RecibAnterior`), o usar V3. `AnalizarRF()` además solo da coincidencia con mandos grabados, y nunca con posiciones de EEPROM vacías.
+Ningún decodificador puede distinguir siempre el ruido de una trama: un receptor sin señal saca ruido continuamente, y de vez en cuando ese ruido forma una trama válida aleatoria. La librería no la descarta para no retrasar la respuesta.
+
+Medido en placa (16F1825 a 32 MHz con un receptor de 433 MHz sin señal): el ruido mete unos 5200 flancos por segundo, con pulsos de 120–150 µs de mediana, y `DataReady()` entrega unas **2 tramas falsas por segundo**, cada una con un código distinto. En 10 minutos de ruido (más de 1100 tramas falsas) no salieron nunca dos iguales seguidas, mientras que un mando real repite el mismo código en cada trama (unas 17 por segundo con α ≈ 520 µs).
+
+Por eso, si la aplicación necesita seguridad, debe aceptar una trama solo cuando llega dos veces seguida igual (comparando `Recibido` con `RecibAnterior`): con eso desaparecen todas las tramas falsas y la respuesta solo se retrasa una trama. `AnalizarRF()` además solo da coincidencia con mandos grabados, y nunca con posiciones de EEPROM vacías, pero con 2 códigos aleatorios por segundo, fiarse de una sola trama acabará dando alguna coincidencia falsa de vez en cuando.
+
+**Carga de CPU de la recepción** con ese ruido (vueltas del bucle principal comparadas con el RF apagado; incluye la interrupción y `DataReady()`):
+
+| Configuración | Carga |
+|---|---|
+| V2 o V3 con `RF_RX_TIMER0` | 10,5 % |
+| V2 con Timer1 (por defecto) | 8,3 % |
+| V2 con `RF_RX_TIMER0` y `RF_RX_FIFO` | 17,4 % |
+| Recibiendo un mando (la señal tapa el ruido) | ~5 % |
+
+Con Timer0, unos 2 puntos son del desbordamiento del timer, que salta cada 256 µs aunque no haya señal. En el simulador, cada flanco cuesta 85–90 ciclos de interrupción sin cola y 124–130 con ella (con Timer1, 96–103 y 131–138).
 
 ### 📥 Cola de flancos (`RF_RX_FIFO`)
 Por defecto la interrupción guarda solo el último flanco, así que el bucle principal tiene que llamar a `DataReady()` más a menudo que la parte más corta de un pulso (α, unos 350 µs): si tarda más, se pierden las tramas. Con `RF_RX_FIFO` la interrupción guarda los flancos en una cola y `DataReady()` los procesa todos de golpe, así que el bucle puede tardar mucho más:
@@ -169,6 +185,8 @@ Por defecto la interrupción guarda solo el último flanco, así que el bucle pr
 #define RF_FIFO_SIZE 16		//opcional, potencia de 2; 3 bytes de RAM por flanco
 ```
 Con 16 flancos y α = 350 µs se reciben todas las tramas aunque el bucle tarde hasta 10 ms en volver a llamar a `DataReady()` (sin la cola, menos de 0,3 ms). Con V3 el margen es menor, porque la trama se entrega en mitad de la siguiente: con 3 ms no pierde ninguna y con 8 ms ya pierde alguna. Si la cola se llena, se descarta lo recibido y se vuelve a sincronizar con el siguiente flanco de subida.
+
+La cola tiene un coste: con el ruido de un receptor real sube la carga de CPU del 10,5 % al 17,4 % (ver la tabla de **Ruido y validación de tramas**). Usarla solo si el bucle principal no puede llamar a `DataReady()` cada menos de 0,3 ms.
 
 ---
 
