@@ -121,131 +121,11 @@ void ApagarRF(void){
 	disable_interrupts(INT_EXT);
 }
 
-#if defined(RF_DECODE_V0)
-/* ORIGINAL v0 */
-/*
- * Va incluyendo cada bit que se va recibiento en rfBuffer y comprueba si se han
- * recibido todos los bits incluido el sync del final. Cuando se recibieron
- * todos los bits esperados y el sync, la funcion devuelve TRUE
- * 
- * Ocupa unos 230 de ROM
- */
-#define MIN_ZERO	15		//duty en %: cero teorico = 25
-#define MAX_ZERO	35
-#define MIN_ONE		65		//uno teorico = 75
-#define MAX_ONE		85
-#define MIN_SYNC	1		//sync teorico = 3,125
-#define MAX_SYNC	5
-short DataFrameComplete(void){
-int8 Duty;
-	//comprobamos si el pulso es suficientemente largo y asi evitar analizar "ruido"
-	if(TotalPulseDuration > RF_MIN_PULSE_UNITS){
-		Duty = ((int32)HighPulseDuration * 100) / TotalPulseDuration;
-		
-		/* PULSO SYNC */
-		if((MIN_SYNC <= Duty) && (Duty <= MAX_SYNC)){
-			if(CountedBits == RF_BUFFER_SIZE){		//la trama esta completa?
-				CountedBits = 0;				//reinicio variable
-				rfBuffer.Bytes.Nul = 0;
-				rfReceived.Completo = rfBuffer.Completo;
-				RestartRFmantenido();
-				LastFrameDuration = TotalFrameDuration;
-				TotalFrameDuration = 0;
-				return(TRUE);					//trama completa, devuelvo TRUE
-			}
+#if defined(RF_DECODE_V0) || defined(RF_DECODE_V1) || defined(RF_DECODE_V4)
+	#error "rf_rx: V0, V1 y V4 se quitaron en diciembre de 2026 (ver README). Usar V2 (por defecto) o RF_DECODE_V3"
+#endif
 
-			CountedBits = 0;					//reinicio variable
-		}
-		/* PULSO CERO */
-		else if((MIN_ZERO <= Duty) && (Duty <= MAX_ZERO)){
-			shift_right(&rfBuffer,3,0);			//"empujo" el bit recibido por la derecha
-			
-			if(CountedBits < RF_BUFFER_SIZE)		//no puede ser mayor que BUFFER_SIZE
-				++CountedBits;					//suma uno
-		}
-		/* PULSO UNO */
-		else if((MIN_ONE <= Duty) && (Duty <= MAX_ONE)){
-			shift_right(&rfBuffer,3,1);			//"empujo" el bit recibido por la derecha
-			
-			if(CountedBits < RF_BUFFER_SIZE)		//no puede ser mayor que BUFFER_SIZE
-				++CountedBits;					//suma uno
-		}
-		/* RUIDO */
-		else{
-			CountedBits = 0;	//reinicio variable
-			TotalFrameDuration = 0;
-		}
-	}
-	//esto es ruido, el pulso es menor a lo que podemos esperar
-	else{
-		CountedBits = 0;		//reinicio variable
-		TotalFrameDuration = 0;
-	}
-	
-	return(FALSE);				//trama incompleta, devuelvo FALSE
-}
-#elif defined(RF_DECODE_V1)
-/* OPTIMIZADA v1 */
-/*
- * Igual que original en funcionamiento, pero es mas rapida y menos restrictiva
- * a la hora de diferenciar los bits. Basicamente por encima del 50% del duty
- * es un 1, y por debajo es un 0.
- * Al ser menos restrictiva en teoria es mas facil que un ruido al azar pueda
- * activarla. Pero en la practica, necesita completar 24 bits y un sync todos
- * con una duracion minima que si fuese ruido seria dificil de saltarse. Ademas
- * si fuese el caso, luego se tiene que comparar con una direccion previamente
- * guardada, lo que hace practicamente imposible que un ruido al azar pueda 
- * activar nuestro dispositivo.
- * 
- * Utiliza el SYNC como final de la trama de pulsos. En los mandos learning code
- * el SYNC se envia al principio, lo que hace que se pierda la primer trama de datos
- * 
- * Ocupa unos 143 de ROM
- */
-short DataFrameComplete(void){
-int16 syncMin = TotalPulseDuration >> 6;	//duty tiene que ser mayor que el tiempo total / 64
-int16 syncMax = TotalPulseDuration >> 4;	//duty tiene que ser menor que el tiempo total / 16
-int16 dutyLowMax = TotalPulseDuration >> 1;	//duty tiene que ser menor que el tiempo total / 2
-		
-	if(TotalPulseDuration > RF_MIN_PULSE_UNITS){		//check if pulse is long enough, to avoid noise
-		
-		/* PULSO SYNC */
-		if((HighPulseDuration > syncMin) && (HighPulseDuration < syncMax)){
-			if(CountedBits == RF_BUFFER_SIZE){	//data frame complete?
-				CountedBits = 0;			//restart counted bits
-				rfBuffer.Bytes.Nul = 0;
-				rfReceived.Completo = rfBuffer.Completo;
-				RestartRFmantenido();
-				
-				LastFrameDuration = TotalFrameDuration;
-				TotalFrameDuration = 0;
-				return(TRUE);				//data frame complete, returns TRUE
-			}
-
-			CountedBits = 0;				//restart counted bits
-		}
-		else{
-			/* PULSO CERO */
-			if(HighPulseDuration < dutyLowMax){
-				shift_right(&rfBuffer,3,0);	//shift in received bit
-			}
-			/* PULSO UNO */
-			else{
-				shift_right(&rfBuffer,3,1);	//shift in received bit
-			}
-			
-			if(CountedBits < RF_BUFFER_SIZE)	//no more than RF_BUFFER_SIZE
-				++CountedBits;				//adds one
-		}
-	}
-	else{
-		CountedBits = 0;	//noise
-		TotalFrameDuration = 0;
-	}
-	
-	return(FALSE);			//incomplete data frame, returns FALSE
-}
-#elif defined(RF_DECODE_V3)
+#if defined(RF_DECODE_V3)
 /* SYNC AL FINAL CON BIT CENTINELA V3 */
 /*
  * Cada pulso entra como bit en rfShift (4 bytes) sin contar bits. Al llegar un
@@ -286,51 +166,6 @@ int16 dutyLowMax = TotalPulseDuration >> 1;
 
 	/* PULSO CERO / UNO */
 	shift_right(&rfShift, 4, HighPulseDuration >= dutyLowMax);
-	return(FALSE);
-}
-#elif defined(RF_DECODE_V4)
-/* SYNC AL PRINCIPIO CON BIT CENTINELA V4 */
-/*
- * Como V2 (el SYNC marca el inicio y la trama se entrega en el bit 24), pero sin
- * contador de bits: el SYNC deja un 1 (centinela) en el bit 31 de rfShift y cada
- * bit lo desplaza a la derecha. Cuando el centinela llega al bit 7 (byte bajo =
- * 0x80) han entrado 24 bits y la trama esta completa.
- */
-rfRemote rfShift;
-
-short DataFrameComplete(void){
-int16 syncMin = TotalPulseDuration >> 6;
-int16 syncMax = TotalPulseDuration >> 4;
-int16 dutyLowMax = TotalPulseDuration >> 1;
-
-	if(TotalPulseDuration < RF_MIN_PULSE_UNITS){		//ruido: invalida lo recibido
-		rfShift.Completo = 0;
-		TotalFrameDuration = 0;
-		return(FALSE);
-	}
-
-	/* PULSO SYNC */
-	if((HighPulseDuration > syncMin) && (HighPulseDuration < syncMax)){
-		rfShift.Completo = 0x80000000;		//centinela
-		return(FALSE);
-	}
-
-	if(rfShift.Completo == 0){				//sin SYNC previo: ruido
-		TotalFrameDuration = 0;
-		return(FALSE);
-	}
-
-	/* PULSO CERO / UNO */
-	shift_right(&rfShift, 4, HighPulseDuration >= dutyLowMax);
-
-	if(rfShift.Bytes.Lo == 0x80){			//24 bits desde el SYNC
-		rfReceived.Completo = rfShift.Completo >> 8;
-		rfShift.Completo = 0;
-		RestartRFmantenido();
-		LastFrameDuration = TotalFrameDuration;
-		TotalFrameDuration = 0;
-		return(TRUE);
-	}
 	return(FALSE);
 }
 #else
@@ -540,7 +375,7 @@ void LimpiarRF(void){
 	CountedBits = 0;	//noise
 	TotalFrameDuration = 0;
 	flagPulseSync = FALSE;
-#if defined(RF_DECODE_V3) || defined(RF_DECODE_V4)
+#if defined(RF_DECODE_V3)
 	rfShift.Completo = 0;
 #endif
 }
